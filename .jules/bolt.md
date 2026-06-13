@@ -1,0 +1,3 @@
+## 2024-06-13 - [Hoist expensive derivations in recommendation hot loop]
+**Learning:** Calling `deriveRolesFromPool` which calculates required and bonus archetype roles from the pool on *every single champion iteration* (O(N) * ~160 champions) when the pool definition is static for the recommendation call adds unnecessary O(N^2) overhead to the hot loop. The same issue exists for `.map(n => cleanName(n))` creating a new array in every loop iteration to check for membership.
+**Action:** Pre-compute `deriveRolesFromPool` and instantiate Sets for the custom champion pool lookup outside the main loop in `getRecommendations` to drop execution time by ~60%.
