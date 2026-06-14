@@ -35,6 +35,8 @@ const {
 // This will be populated dynamically from Data Dragon via initializeEngine()
 let championIdMap = {};    // id → name
 let championNameMap = {};  // name → id
+let allChampionNamesCached = []; // Cached array of all champion names
+let compRolesCache = new Map(); // Cached composition roles for tags
 let isInitialized = false;
 
 /**
@@ -49,6 +51,7 @@ function initializeEngine({ idToName, nameToId, countersDB: injectedDB }) {
         countersDB = injectedDB;
         console.log(`[Engine] Injected countersDB with ${Object.keys(countersDB).length} keys`);
     }
+    allChampionNamesCached = Object.values(championIdMap);
     isInitialized = true;
     console.log(`[Engine] Initialized with ${Object.keys(championIdMap).length} champions`);
 }
@@ -173,12 +176,27 @@ function getRecommendations({
     const normalizedRole = normalizeRole(role);
 
     // Convert IDs to names for lookup
-    const allyNames = allyPicks.map(id => resolveChampionName(id)).filter(Boolean);
-    const enemyNames = enemyPicks.map(id => resolveChampionName(id)).filter(Boolean);
-    const bannedNames = bannedChampions.map(id => resolveChampionName(id)).filter(Boolean);
+    const allyNames = [];
+    for (let i = 0; i < allyPicks.length; i++) {
+        const name = resolveChampionName(allyPicks[i]);
+        if (name) allyNames.push(name);
+    }
+    const enemyNames = [];
+    for (let i = 0; i < enemyPicks.length; i++) {
+        const name = resolveChampionName(enemyPicks[i]);
+        if (name) enemyNames.push(name);
+    }
+    const bannedNames = [];
+    for (let i = 0; i < bannedChampions.length; i++) {
+        const name = resolveChampionName(bannedChampions[i]);
+        if (name) bannedNames.push(name);
+    }
 
     // All unavailable champion names (allies, enemies, bans)
-    const unavailable = new Set([...allyNames, ...enemyNames, ...bannedNames]);
+    const unavailable = new Set();
+    for (let i=0; i<allyNames.length; i++) unavailable.add(allyNames[i]);
+    for (let i=0; i<enemyNames.length; i++) unavailable.add(enemyNames[i]);
+    for (let i=0; i<bannedNames.length; i++) unavailable.add(bannedNames[i]);
 
     // Analyze current team composition
     const compAnalysis = analyzeTeamComposition(allyPicks);
@@ -198,8 +216,19 @@ function getRecommendations({
     // Flex Pick Strategy: Are we in early draft?
     const isEarlyDraft = allyCount <= 2;
 
-    for (const champId of Object.keys(allChampions)) {
-        const champName = allChampions[champId];
+    // Memoize loop-invariant custom pool derived roles
+    const customArchetypeDerivedRoles = targetArchetypeDef?.champion_pool
+        ? deriveRolesFromPool(targetArchetypeDef.champion_pool)
+        : null;
+
+    // Memoize loop-invariant custom pool for the target role
+    let customArchetypePools = null;
+    if (targetArchetypeDef?.champion_pool?.[normalizedRole]) {
+        customArchetypePools = new Set(targetArchetypeDef.champion_pool[normalizedRole].map(n => cleanName(n)));
+    }
+
+    for (let i = 0; i < allChampionNamesCached.length; i++) {
+        const champName = allChampionNamesCached[i];
         const champData = countersDB[champName]; // Still use countersDB for specific counter/synergy data
 
         // Skip if unavailable or no specific data in countersDB
@@ -240,12 +269,13 @@ function getRecommendations({
 
         // Merge dynamic counters from U.GG scraper
         const dynamicCounters = stats.counters || {};
-        const mergedCounters = { ...(champData.counters || {}), ...dynamicCounters };
+        const staticCounters = champData.counters || {};
 
         // ─── Counter bonus ──────────────────────────────────────
-        for (const enemyName of enemyNames) {
-            if (mergedCounters[enemyName]) {
-                const winrate = mergedCounters[enemyName];
+        for (let j = 0; j < enemyNames.length; j++) {
+            const enemyName = enemyNames[j];
+            const winrate = dynamicCounters[enemyName] || staticCounters[enemyName];
+            if (winrate) {
                 const bonus = (winrate - 0.50) * 100 * counterSynergyMult;
                 score += bonus;
                 counterScore += bonus;
@@ -255,7 +285,8 @@ function getRecommendations({
         }
 
         // ─── Synergy bonus (bidirectional) ──────────────────────
-        for (const allyName of allyNames) {
+        for (let j = 0; j < allyNames.length; j++) {
+            const allyName = allyNames[j];
             const ownSyn = champData.synergies?.[allyName];
             const reverseSyn = countersDB[allyName]?.synergies?.[champName];
 
@@ -319,12 +350,10 @@ function getRecommendations({
         }
 
         // ─── Champion Pool Bonus (custom archetypes) ────────────
-        if (targetArchetypeDef?.champion_pool?.[normalizedRole]) {
-            const pool = targetArchetypeDef.champion_pool[normalizedRole].map(n => cleanName(n));
-            if (pool.includes(champName)) {
-                score += 8;
-                scoreDetails.push('Champion Pool');
-            }
+        // Note: The custom pool array logic should be pre-computed outside the loop
+        if (customArchetypePools && customArchetypePools.has(champName)) {
+            score += 8;
+            scoreDetails.push('Champion Pool');
         }
 
         // Standard Archetype Logic
@@ -336,8 +365,12 @@ function getRecommendations({
             }
         } else if (targetArchetypeDef?.champion_pool) {
             // Custom archetype: derive roles from pool and score by tag fit
-            const derived = deriveRolesFromPool(targetArchetypeDef.champion_pool);
-            const champRoles = getCompositionRoles(champTags);
+            const derived = customArchetypeDerivedRoles;
+            let champRoles = compRolesCache.get(champName);
+            if (!champRoles) {
+                champRoles = getCompositionRoles(champTags);
+                compRolesCache.set(champName, champRoles);
+            }
             let customFit = 0;
             for (const req of derived.required) {
                 if (champRoles.includes(req)) customFit += 3;
@@ -407,7 +440,11 @@ function getRecommendations({
         }
 
         // Get composition roles for display
-        const compRoles = getCompositionRoles(champTags);
+        let compRoles = compRolesCache.get(champName);
+        if (!compRoles) {
+            compRoles = getCompositionRoles(champTags);
+            compRolesCache.set(champName, compRoles);
+        }
 
         results.push({
             name: champName,

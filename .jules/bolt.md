@@ -1,0 +1,3 @@
+## 2024-05-15 - [Recommend Engine Loop Allocations]
+**Learning:** In `src/engine/recommend.js`, the hot loop for scoring champions iteratively spread objects `({ ...static, ...dynamic })` and mapped over loop-invariant arrays (like custom pools and tag derivations). This caused massive GC overhead, slowing draft evaluation from ~147ms to ~240ms under benchmark load.
+**Action:** Always pre-calculate loop-invariant values (especially derived archetypes and Set memberships) outside hot loops, replace object spreads with direct property lookups and fallbacks, and cache static derivations (`getCompositionRoles(champTags)`) globally.
