@@ -1,0 +1,3 @@
+## 2024-06-18 - [V8 Iteration Overhead in Hot Paths]
+**Learning:** In highly called Node.js/V8 code paths (like `detectTeamComposition`), spreading Iterators into Arrays (`[...roles]`) and using Sets for small distinct string collections (`new Set()`) can incur significant allocation and GC overhead. Additionally, using string properties on objects (`roleCounts[role]`) is much slower than using integer-indexed typed arrays (`new Int32Array(11)`).
+**Action:** When a function is called thousands of times (like within nested recommendation loops), hoist static lookups, avoid intermediate object/set allocations, map string enumerations to integer IDs, and track counts with flat typed arrays to achieve 10x+ performance gains.
