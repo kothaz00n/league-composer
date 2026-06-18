@@ -63,6 +63,23 @@ const COMP_ARCHETYPES = {
     },
 };
 
+// ─── Fast numerical mapping for roles ──────────────────────────────────
+const ROLE_IDX = {
+    'engage': 0, 'frontline': 1, 'dive': 2, 'bruiser': 3,
+    'poke': 4, 'teamfight': 5, 'pick': 6, 'hypercarry': 7,
+    'dps': 8, 'protect': 9, 'anti-engage': 10
+};
+
+// Pre-calculate numerical indices for each archetype to avoid Object.entries and object key lookups
+const PRECALCULATED_ARCHETYPES = Object.entries(COMP_ARCHETYPES).map(([key, arch]) => ({
+    key,
+    name: arch.name,
+    icon: arch.icon,
+    desc: arch.desc,
+    reqIdx: arch.requiredRoles.map(r => ROLE_IDX[r]),
+    bonusIdx: arch.bonusRoles.map(r => ROLE_IDX[r])
+}));
+
 /**
  * Get composition roles for a champion based on their Riot tags.
  * @param {string[]} riotTags - e.g. ["Fighter", "Tank"]
@@ -75,7 +92,9 @@ function getCompositionRoles(riotTags) {
     for (const tag of riotTags) {
         const mapped = TAG_TO_COMP_ROLES[tag];
         if (mapped) {
-            mapped.forEach(r => roles.add(r));
+            for (let i = 0; i < mapped.length; i++) {
+                roles.add(mapped[i]);
+            }
         }
     }
     return [...roles];
@@ -91,39 +110,54 @@ function detectTeamComposition(teamChampions) {
         return { archetype: 'unknown', name: 'Unknown', icon: '❓', desc: 'Not enough data', confidence: 0 };
     }
 
-    // Collect all roles across the team
-    const teamRoles = [];
-    for (const champ of teamChampions) {
-        const roles = getCompositionRoles(champ.tags || []);
-        teamRoles.push(...roles);
-    }
+    // Use a flat TypedArray for fast role counting instead of object lookups and intermediate arrays/sets
+    const roleCounts = new Int32Array(11);
 
-    // Count role occurrences
-    const roleCounts = {};
-    for (const role of teamRoles) {
-        roleCounts[role] = (roleCounts[role] || 0) + 1;
+    for (let i = 0; i < teamChampions.length; i++) {
+        const tags = teamChampions[i].tags;
+        if (!tags) continue;
+
+        // Use a local bitmask or simple array to prevent counting the same composition role twice
+        // for a single champion if they somehow have multiple tags mapping to the same comp role
+        const seenRoles = new Int32Array(11);
+
+        for (let j = 0; j < tags.length; j++) {
+            const mapped = TAG_TO_COMP_ROLES[tags[j]];
+            if (mapped) {
+                for (let k = 0; k < mapped.length; k++) {
+                     const roleIdx = ROLE_IDX[mapped[k]];
+                     if (seenRoles[roleIdx] === 0) {
+                         seenRoles[roleIdx] = 1;
+                         roleCounts[roleIdx]++;
+                     }
+                }
+            }
+        }
     }
 
     // Score each archetype
     let bestArchetype = null;
     let bestScore = 0;
 
-    for (const [key, archetype] of Object.entries(COMP_ARCHETYPES)) {
+    for (let i = 0; i < PRECALCULATED_ARCHETYPES.length; i++) {
+        const arch = PRECALCULATED_ARCHETYPES[i];
         let score = 0;
 
         // Required roles contribute heavily
-        for (const req of archetype.requiredRoles) {
-            score += (roleCounts[req] || 0) * 3;
+        const reqIdx = arch.reqIdx;
+        for (let j = 0; j < reqIdx.length; j++) {
+            score += roleCounts[reqIdx[j]] * 3;
         }
 
         // Bonus roles contribute lightly
-        for (const bonus of archetype.bonusRoles) {
-            score += (roleCounts[bonus] || 0) * 1;
+        const bonusIdx = arch.bonusIdx;
+        for (let j = 0; j < bonusIdx.length; j++) {
+            score += roleCounts[bonusIdx[j]];
         }
 
         if (score > bestScore) {
             bestScore = score;
-            bestArchetype = { archetype: key, ...archetype, confidence: score };
+            bestArchetype = arch;
         }
     }
 
@@ -131,7 +165,14 @@ function detectTeamComposition(teamChampions) {
         return { archetype: 'mixed', name: 'Mixed', icon: '🔀', desc: 'A balanced but unfocused composition', confidence: 0 };
     }
 
-    return bestArchetype;
+    // Include the original requiredRoles and bonusRoles back in the result
+    const originalArch = COMP_ARCHETYPES[bestArchetype.key];
+
+    return {
+        archetype: bestArchetype.key,
+        ...originalArch,
+        confidence: bestScore
+    };
 }
 
 /**
