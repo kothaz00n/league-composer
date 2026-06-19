@@ -35,6 +35,7 @@ const {
 // This will be populated dynamically from Data Dragon via initializeEngine()
 let championIdMap = {};    // id → name
 let championNameMap = {};  // name → id
+let allChampionNamesCached = []; // Cached array of all champion names
 let isInitialized = false;
 
 /**
@@ -45,12 +46,13 @@ let isInitialized = false;
 function initializeEngine({ idToName, nameToId, countersDB: injectedDB }) {
     championIdMap = idToName || {};
     championNameMap = nameToId || {};
+    allChampionNamesCached = Object.values(championIdMap);
     if (injectedDB) {
         countersDB = injectedDB;
         console.log(`[Engine] Injected countersDB with ${Object.keys(countersDB).length} keys`);
     }
     isInitialized = true;
-    console.log(`[Engine] Initialized with ${Object.keys(championIdMap).length} champions`);
+    console.log(`[Engine] Initialized with ${allChampionNamesCached.length} champions`);
 }
 
 /**
@@ -193,13 +195,11 @@ function getRecommendations({
     const archetypeMult = 1.5 - phaseRatio * 0.5;      // 1.50 → 1.00
 
     const results = [];
-    const allChampions = championIdMap; // Use internal map (injected or loaded)
 
     // Flex Pick Strategy: Are we in early draft?
     const isEarlyDraft = allyCount <= 2;
 
-    for (const champId of Object.keys(allChampions)) {
-        const champName = allChampions[champId];
+    for (const champName of allChampionNamesCached) {
         const champData = countersDB[champName]; // Still use countersDB for specific counter/synergy data
 
         // Skip if unavailable or no specific data in countersDB
