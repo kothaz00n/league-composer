@@ -238,14 +238,18 @@ function getRecommendations({
         const champTier = stats.tier || '';
         const champPickRate = stats.pickRate || 0;
 
-        // Merge dynamic counters from U.GG scraper
-        const dynamicCounters = stats.counters || {};
-        const mergedCounters = { ...(champData.counters || {}), ...dynamicCounters };
-
         // ─── Counter bonus ──────────────────────────────────────
+        // ⚡ Bolt Optimization: Avoid object spread in hot loop
+        // Check dynamic counters first, then fallback to base counters
+        const dynamicCounters = stats.counters || {};
+        const baseCounters = champData.counters || {};
+
         for (const enemyName of enemyNames) {
-            if (mergedCounters[enemyName]) {
-                const winrate = mergedCounters[enemyName];
+            const winrate = dynamicCounters[enemyName] !== undefined
+                ? dynamicCounters[enemyName]
+                : baseCounters[enemyName];
+
+            if (winrate !== undefined) {
                 const bonus = (winrate - 0.50) * 100 * counterSynergyMult;
                 score += bonus;
                 counterScore += bonus;
