@@ -36,6 +36,7 @@ const {
 let championIdMap = {};    // id → name
 let championNameMap = {};  // name → id
 let isInitialized = false;
+let cachedChampionNames = []; // Cached to avoid dynamic Object.keys inside hot loops
 
 /**
  * Initialize the engine with Data Dragon data.
@@ -49,6 +50,7 @@ function initializeEngine({ idToName, nameToId, countersDB: injectedDB }) {
         countersDB = injectedDB;
         console.log(`[Engine] Injected countersDB with ${Object.keys(countersDB).length} keys`);
     }
+    cachedChampionNames = Object.values(championIdMap);
     isInitialized = true;
     console.log(`[Engine] Initialized with ${Object.keys(championIdMap).length} champions`);
 }
@@ -198,8 +200,7 @@ function getRecommendations({
     // Flex Pick Strategy: Are we in early draft?
     const isEarlyDraft = allyCount <= 2;
 
-    for (const champId of Object.keys(allChampions)) {
-        const champName = allChampions[champId];
+    for (const champName of cachedChampionNames) { // Cached to avoid dynamic Object.keys inside hot loop
         const champData = countersDB[champName]; // Still use countersDB for specific counter/synergy data
 
         // Skip if unavailable or no specific data in countersDB
@@ -516,6 +517,8 @@ function getCompositionAnalysis(teamRoles, queue = 'soloq') {
 
     // Identify weak links (WR < 49% or just lowest in team)
     // For each member, try to find a better option
+    const currentTeamNames = Object.values(teamRoles); // Hoisted to avoid dynamic Object.values inside hot loop
+
     for (const member of teamChampions) {
         if (member.winRate > 0.52) continue; // Don't replace strong picks
 
@@ -525,7 +528,7 @@ function getCompositionAnalysis(teamRoles, queue = 'soloq') {
         for (const candidateName of allNames) {
             if (candidateName === member.name) continue;
             // Check if candidate is already in team
-            if (Object.values(teamRoles).includes(candidateName)) continue;
+            if (currentTeamNames.includes(candidateName)) continue;
 
             const candStats = getChampionStats(candidateName, member.role, queue);
             if (!candStats || candStats.matches < 50) continue; // Skip low sample size
