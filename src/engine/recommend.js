@@ -240,12 +240,12 @@ function getRecommendations({
 
         // Merge dynamic counters from U.GG scraper
         const dynamicCounters = stats.counters || {};
-        const mergedCounters = { ...(champData.counters || {}), ...dynamicCounters };
+        const staticCounters = champData.counters || {};
 
         // ─── Counter bonus ──────────────────────────────────────
         for (const enemyName of enemyNames) {
-            if (mergedCounters[enemyName]) {
-                const winrate = mergedCounters[enemyName];
+            const winrate = dynamicCounters[enemyName] ?? staticCounters[enemyName];
+            if (winrate) {
                 const bonus = (winrate - 0.50) * 100 * counterSynergyMult;
                 score += bonus;
                 counterScore += bonus;
@@ -516,6 +516,10 @@ function getCompositionAnalysis(teamRoles, queue = 'soloq') {
 
     // Identify weak links (WR < 49% or just lowest in team)
     // For each member, try to find a better option
+
+    // Performance: Hoist dynamic object allocations outside the loop
+    const currentTeamNames = Object.values(teamRoles);
+
     for (const member of teamChampions) {
         if (member.winRate > 0.52) continue; // Don't replace strong picks
 
@@ -525,7 +529,7 @@ function getCompositionAnalysis(teamRoles, queue = 'soloq') {
         for (const candidateName of allNames) {
             if (candidateName === member.name) continue;
             // Check if candidate is already in team
-            if (Object.values(teamRoles).includes(candidateName)) continue;
+            if (currentTeamNames.includes(candidateName)) continue;
 
             const candStats = getChampionStats(candidateName, member.role, queue);
             if (!candStats || candStats.matches < 50) continue; // Skip low sample size

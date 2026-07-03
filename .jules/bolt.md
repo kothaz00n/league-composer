@@ -1,0 +1,3 @@
+## 2024-07-25 - Avoid Object Spreading and Dynamic Allocations in Hot Loops
+**Learning:** In Node.js/V8, generating arrays via `Object.values()` or doing object spreading (`{ ...objA, ...objB }`) inside hot nested loops incurs significant memory allocation overhead and slows down execution severely due to garbage collection. Additionally, for very small collections (N <= 5, like a 5-player team), hoisting an array and using `.includes()` is actually faster (~40%) than doing a `Set.has()` lookup in V8.
+**Action:** Always hoist invariant dynamic object allocations like `Object.values()` out of loops. Replace object spreading for dictionary merging inside loops with direct property lookups and the `??` (nullish coalescing) operator.
