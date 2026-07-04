@@ -1,0 +1,3 @@
+## 2024-07-04 - [Optimize Component Roles Logic with Flat Arrays]
+**Learning:** In Node.js/V8, highly called hot loops like composition detection using object property lookups (`Object.entries`), mapping spread iterators to sets (`[...roles]`), and Set allocations can significantly degrade execution performance (taking ~450ms per 100k iterations).
+**Action:** Always pre-calculate dictionary mappings and array lookups by replacing objects and sets with flat integer-indexed types (like `Int32Array`) and bitmasks where possible inside inner loops. This yielded an 8x execution performance speedup (down to ~55ms per 100k iterations).

@@ -63,6 +63,27 @@ const COMP_ARCHETYPES = {
     },
 };
 
+// ─── Fast Path Pre-calculation ──────────────────────────────────────────
+const ROLE_TO_INDEX = {
+    'engage': 0, 'frontline': 1, 'dive': 2, 'bruiser': 3,
+    'poke': 4, 'teamfight': 5, 'pick': 6, 'hypercarry': 7,
+    'dps': 8, 'protect': 9, 'anti-engage': 10
+};
+
+const COMP_ARCHETYPES_FAST = Object.entries(COMP_ARCHETYPES).map(([key, arch]) => ({
+    archetype: key,
+    name: arch.name,
+    icon: arch.icon,
+    desc: arch.desc,
+    reqIndices: arch.requiredRoles.map(r => ROLE_TO_INDEX[r]),
+    bonusIndices: arch.bonusRoles.map(r => ROLE_TO_INDEX[r])
+}));
+
+const TAG_TO_ROLE_INDICES = {};
+for (const [tag, roles] of Object.entries(TAG_TO_COMP_ROLES)) {
+    TAG_TO_ROLE_INDICES[tag] = roles.map(r => ROLE_TO_INDEX[r]);
+}
+
 /**
  * Get composition roles for a champion based on their Riot tags.
  * @param {string[]} riotTags - e.g. ["Fighter", "Tank"]
@@ -91,39 +112,48 @@ function detectTeamComposition(teamChampions) {
         return { archetype: 'unknown', name: 'Unknown', icon: '❓', desc: 'Not enough data', confidence: 0 };
     }
 
-    // Collect all roles across the team
-    const teamRoles = [];
-    for (const champ of teamChampions) {
-        const roles = getCompositionRoles(champ.tags || []);
-        teamRoles.push(...roles);
+    // Fast path: use flat array and pre-calculated integer mappings
+    // This avoids Object.values, Sets, and Array spreads inside hot paths
+    const roleCounts = new Int32Array(11);
+
+    for (let i = 0; i < teamChampions.length; i++) {
+        const tags = teamChampions[i].tags;
+        if (!tags) continue;
+
+        let seenRolesMask = 0;
+
+        for (let j = 0; j < tags.length; j++) {
+            const indices = TAG_TO_ROLE_INDICES[tags[j]];
+            if (indices) {
+                for (let k = 0; k < indices.length; k++) {
+                    const roleIdx = indices[k];
+                    if ((seenRolesMask & (1 << roleIdx)) === 0) {
+                        seenRolesMask |= (1 << roleIdx);
+                        roleCounts[roleIdx]++;
+                    }
+                }
+            }
+        }
     }
 
-    // Count role occurrences
-    const roleCounts = {};
-    for (const role of teamRoles) {
-        roleCounts[role] = (roleCounts[role] || 0) + 1;
-    }
-
-    // Score each archetype
     let bestArchetype = null;
     let bestScore = 0;
 
-    for (const [key, archetype] of Object.entries(COMP_ARCHETYPES)) {
+    for (let i = 0; i < COMP_ARCHETYPES_FAST.length; i++) {
+        const arch = COMP_ARCHETYPES_FAST[i];
         let score = 0;
 
-        // Required roles contribute heavily
-        for (const req of archetype.requiredRoles) {
-            score += (roleCounts[req] || 0) * 3;
+        for (let j = 0; j < arch.reqIndices.length; j++) {
+            score += roleCounts[arch.reqIndices[j]] * 3;
         }
 
-        // Bonus roles contribute lightly
-        for (const bonus of archetype.bonusRoles) {
-            score += (roleCounts[bonus] || 0) * 1;
+        for (let j = 0; j < arch.bonusIndices.length; j++) {
+            score += roleCounts[arch.bonusIndices[j]] * 1;
         }
 
         if (score > bestScore) {
             bestScore = score;
-            bestArchetype = { archetype: key, ...archetype, confidence: score };
+            bestArchetype = arch;
         }
     }
 
@@ -131,7 +161,13 @@ function detectTeamComposition(teamChampions) {
         return { archetype: 'mixed', name: 'Mixed', icon: '🔀', desc: 'A balanced but unfocused composition', confidence: 0 };
     }
 
-    return bestArchetype;
+    return {
+        archetype: bestArchetype.archetype,
+        name: bestArchetype.name,
+        icon: bestArchetype.icon,
+        desc: bestArchetype.desc,
+        confidence: bestScore
+    };
 }
 
 /**
