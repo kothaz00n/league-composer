@@ -1,0 +1,3 @@
+## 2026-07-05 - [Hoisting Object values allocation in hot loops]
+**Learning:** In Node.js/V8, repeatedly allocating arrays from object values (like `Object.values(teamRoles)`) inside hot inner loops (e.g., inside the substitution calculation of `getCompositionAnalysis` iterating over all champions) incurs a significant CPU and garbage collection overhead, slowing down the recommendation engine unnecessarily.
+**Action:** Always extract static object iteration lists out of inner and outer loops where possible, assigning them to a local constant outside the loop block to be reused across iterations.
