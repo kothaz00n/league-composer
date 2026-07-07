@@ -1,0 +1,3 @@
+## 2026-07-06 - [Performance Optimization: Archetype Mapping Arrays and Loops]
+**Learning:** V8 incurs significant overhead for allocating `Set` instances and spreading them into arrays in highly called hot paths (`getCompositionRoles` within `detectTeamComposition`), creating GC pressure. Additionally, using `Object.entries()` in a loop inside these paths creates unnecessary intermediate arrays.
+**Action:** When working on heavily invoked mapping loops, prefer simple arrays with `.includes()` for small collections instead of `Set`, and use `for...in` to iterate over plain objects to avoid allocation overhead.

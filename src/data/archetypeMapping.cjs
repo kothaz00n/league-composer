@@ -71,14 +71,21 @@ const COMP_ARCHETYPES = {
 function getCompositionRoles(riotTags) {
     if (!riotTags || !Array.isArray(riotTags)) return [];
 
-    const roles = new Set();
-    for (const tag of riotTags) {
-        const mapped = TAG_TO_COMP_ROLES[tag];
+    // Performance Optimization: Replaced new Set() and Array spread with standard loops
+    // and Array.includes() for hot path execution. This reduces GC pressure and speeds
+    // up lookups significantly for small N.
+    const roles = [];
+    for (let i = 0; i < riotTags.length; i++) {
+        const mapped = TAG_TO_COMP_ROLES[riotTags[i]];
         if (mapped) {
-            mapped.forEach(r => roles.add(r));
+            for (let j = 0; j < mapped.length; j++) {
+                if (!roles.includes(mapped[j])) {
+                    roles.push(mapped[j]);
+                }
+            }
         }
     }
-    return [...roles];
+    return roles;
 }
 
 /**
@@ -91,47 +98,53 @@ function detectTeamComposition(teamChampions) {
         return { archetype: 'unknown', name: 'Unknown', icon: '❓', desc: 'Not enough data', confidence: 0 };
     }
 
-    // Collect all roles across the team
-    const teamRoles = [];
-    for (const champ of teamChampions) {
-        const roles = getCompositionRoles(champ.tags || []);
-        teamRoles.push(...roles);
-    }
-
-    // Count role occurrences
+    // Performance Optimization: Hoisted roles directly into counts map avoiding intermediate
+    // array spreads, and using for...in to avoid Object.entries overhead.
     const roleCounts = {};
-    for (const role of teamRoles) {
-        roleCounts[role] = (roleCounts[role] || 0) + 1;
+    for (let i = 0; i < teamChampions.length; i++) {
+        const roles = getCompositionRoles(teamChampions[i].tags || []);
+        for (let j = 0; j < roles.length; j++) {
+            const role = roles[j];
+            roleCounts[role] = (roleCounts[role] || 0) + 1;
+        }
     }
 
     // Score each archetype
-    let bestArchetype = null;
+    let bestArchetypeKey = null;
     let bestScore = 0;
 
-    for (const [key, archetype] of Object.entries(COMP_ARCHETYPES)) {
+    for (const key in COMP_ARCHETYPES) {
+        const archetype = COMP_ARCHETYPES[key];
         let score = 0;
 
         // Required roles contribute heavily
-        for (const req of archetype.requiredRoles) {
-            score += (roleCounts[req] || 0) * 3;
+        for (let i = 0; i < archetype.requiredRoles.length; i++) {
+            score += (roleCounts[archetype.requiredRoles[i]] || 0) * 3;
         }
 
         // Bonus roles contribute lightly
-        for (const bonus of archetype.bonusRoles) {
-            score += (roleCounts[bonus] || 0) * 1;
+        for (let i = 0; i < archetype.bonusRoles.length; i++) {
+            score += (roleCounts[archetype.bonusRoles[i]] || 0) * 1;
         }
 
         if (score > bestScore) {
             bestScore = score;
-            bestArchetype = { archetype: key, ...archetype, confidence: score };
+            bestArchetypeKey = key;
         }
     }
 
-    if (!bestArchetype) {
+    if (!bestArchetypeKey) {
         return { archetype: 'mixed', name: 'Mixed', icon: '🔀', desc: 'A balanced but unfocused composition', confidence: 0 };
     }
 
-    return bestArchetype;
+    const bestArchetype = COMP_ARCHETYPES[bestArchetypeKey];
+    return {
+        archetype: bestArchetypeKey,
+        name: bestArchetype.name,
+        icon: bestArchetype.icon,
+        desc: bestArchetype.desc,
+        confidence: bestScore
+    };
 }
 
 /**
